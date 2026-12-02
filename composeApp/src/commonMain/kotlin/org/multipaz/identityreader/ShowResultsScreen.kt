@@ -45,6 +45,7 @@ import io.github.alexzhirkevich.compottie.rememberLottieComposition
 import io.github.alexzhirkevich.compottie.rememberLottiePainter
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
 import multipazidentityreader.composeapp.generated.resources.Res
 import org.multipaz.cbor.Cbor
 import org.multipaz.claim.MdocClaim
@@ -556,6 +557,20 @@ private fun ShowResultsScreenSuccess(
                     )
                 }
 
+                ReaderQuery.HGV_LICENCE -> {
+                    ShowHgvLicence(
+                        document = document,
+                        onShowDetailedResults = onShowDetailedResults
+                    )
+                }
+
+                ReaderQuery.MEDICAL_MARKER -> {
+                    ShowMedicalMarker(
+                        document = document,
+                        onShowDetailedResults = onShowDetailedResults
+                    )
+                }
+
                 ReaderQuery.CUSTOM -> {
                     ShowIdentification(
                         document = document,
@@ -637,6 +652,213 @@ private fun ShowAgeOver(
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
+    }
+}
+
+@Composable
+private fun ShowHgvLicence(
+    document: ParsedMdocDocument,
+    onShowDetailedResults: (() -> Unit)?
+) {
+    val portraitBitmap = remember { getPortraitBitmap(document) }
+    val today = remember { Clock.System.todayIn(TimeZone.currentSystemDefault()) }
+    val drivingPrivileges = document.namespaces
+        .find { it.name == DrivingLicense.MDL_NAMESPACE }
+        ?.dataElements?.get("driving_privileges")?.value
+    val allPrivileges = remember {
+        drivingPrivileges?.let {
+            try {
+                parseDrivingPrivileges(it)
+            } catch (e: Throwable) {
+                Logger.w(TAG, "Couldn't parse driving_privileges", e)
+                null
+            }
+        }
+    }
+    val entitlement = remember {
+        drivingPrivileges?.takeIf { allPrivileges != null }?.let { checkHgvEntitlement(it, today) }
+    }
+
+    val (message, animationFile) = when {
+        entitlement == null ->
+            Pair("Unable to determine HGV entitlement", "files/error_animation.json")
+        entitlement.isEntitled ->
+            Pair("Entitled to drive HGVs (${entitlement.validHgvCategories.joinToString(", ")})", "files/success_animation.json")
+        entitlement.hgvPrivileges.isNotEmpty() ->
+            Pair("HGV entitlement is NOT valid today", "files/error_animation.json")
+        else ->
+            Pair("NOT entitled to drive HGVs", "files/error_animation.json")
+    }
+
+    val composition by rememberLottieComposition {
+        LottieCompositionSpec.JsonString(
+            Res.readBytes(animationFile).decodeToString()
+        )
+    }
+    val progressState = animateLottieCompositionAsState(
+        composition = composition,
+    )
+
+    if (portraitBitmap != null) {
+        Image(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(300.dp)
+                .padding(16.dp)
+                .let {
+                    if (onShowDetailedResults != null) {
+                        it.combinedClickable(
+                            onClick = {},
+                            onDoubleClick = { onShowDetailedResults() }
+                        )
+                    } else it
+                },
+            bitmap = portraitBitmap,
+            contentDescription = null
+        )
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            painter = rememberLottiePainter(
+                composition = composition,
+                progress = { progressState.value },
+            ),
+            contentDescription = null,
+            modifier = Modifier.size(50.dp)
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+    }
+
+    if (allPrivileges != null && entitlement != null) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape = RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            for (privilege in entitlement.hgvPrivileges) {
+                KeyValuePairText(
+                    keyText = "Category ${privilege.category}",
+                    valueText = listOfNotNull(
+                        privilege.issueDate?.let { "Issued $it" },
+                        privilege.expiryDate?.let { "Expires $it" },
+                        if (privilege.isValidOn(today)) null else "Not valid today",
+                        privilege.codes.takeIf { it.isNotEmpty() }?.let { codes -> "Codes: ${codes.joinToString(", ") { it.display }}" },
+                    ).joinToString("\n").ifEmpty { "No dates given" }
+                )
+            }
+            KeyValuePairText(
+                keyText = "All categories held",
+                valueText = allPrivileges.joinToString(", ") { it.category }.ifEmpty { "None" }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShowMedicalMarker(
+    document: ParsedMdocDocument,
+    onShowDetailedResults: (() -> Unit)?
+) {
+    val portraitBitmap = remember { getPortraitBitmap(document) }
+    val drivingPrivileges = document.namespaces
+        .find { it.name == DrivingLicense.MDL_NAMESPACE }
+        ?.dataElements?.get("driving_privileges")?.value
+    val findings = remember {
+        drivingPrivileges?.let {
+            try {
+                findMedicalMarkers(it)
+            } catch (e: Throwable) {
+                Logger.w(TAG, "Couldn't parse driving_privileges", e)
+                null
+            }
+        }
+    }
+
+    // Finding a marker isn't a failure, so the check succeeds whenever it could be made.
+    val (message, animationFile) = when {
+        findings == null ->
+            Pair("Unable to check for medical markers", "files/error_animation.json")
+        findings.isEmpty() ->
+            Pair("No medical markers (codes 01, 02)", "files/success_animation.json")
+        else ->
+            Pair(findings.joinToString("\n") { it.marker.description }, "files/success_animation.json")
+    }
+
+    val composition by rememberLottieComposition {
+        LottieCompositionSpec.JsonString(
+            Res.readBytes(animationFile).decodeToString()
+        )
+    }
+    val progressState = animateLottieCompositionAsState(
+        composition = composition,
+    )
+
+    if (portraitBitmap != null) {
+        Image(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(300.dp)
+                .padding(16.dp)
+                .let {
+                    if (onShowDetailedResults != null) {
+                        it.combinedClickable(
+                            onClick = {},
+                            onDoubleClick = { onShowDetailedResults() }
+                        )
+                    } else it
+                },
+            bitmap = portraitBitmap,
+            contentDescription = null
+        )
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            painter = rememberLottiePainter(
+                composition = composition,
+                progress = { progressState.value },
+            ),
+            contentDescription = null,
+            modifier = Modifier.size(50.dp)
+        )
+        Text(
+            text = message,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+    }
+
+    if (findings != null) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape = RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            for (marker in MedicalMarker.entries) {
+                val finding = findings.find { it.marker == marker }
+                KeyValuePairText(
+                    keyText = "Code ${marker.code}: ${marker.description}",
+                    valueText = if (finding == null) {
+                        "Not present"
+                    } else {
+                        "Present on ${finding.categories.joinToString(", ")}\nAs given: ${finding.codes.joinToString(", ")}"
+                    }
+                )
+            }
+        }
     }
 }
 

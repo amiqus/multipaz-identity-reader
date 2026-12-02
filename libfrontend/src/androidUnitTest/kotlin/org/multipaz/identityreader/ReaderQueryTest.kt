@@ -71,6 +71,18 @@ class ReaderQueryTest {
     }
 
     @Test
+    fun drivingPrivilegeQueriesAskOnlyForDrivingPrivilegesAndPortraitFromTheMdl() = runBlocking {
+        for ((query, extendedRequests) in listOf(ReaderQuery.HGV_LICENCE, ReaderQuery.MEDICAL_MARKER).flatMap { q -> listOf(q to false, q to true) }) {
+            val docRequest = requestFor(query, listOf("family_name"), extendedRequests).docRequests.single()
+            assertEquals(DrivingLicense.MDL_DOCTYPE, docRequest.docType)
+            assertEquals(
+                mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("driving_privileges" to false, "portrait" to false)),
+                docRequest.nameSpaces
+            )
+        }
+    }
+
+    @Test
     fun emptyCustomRequestIsRefused() {
         assertFailsWith<IllegalArgumentException> {
             runBlocking { requestFor(ReaderQuery.CUSTOM, emptyList(), extendedRequests = false) }

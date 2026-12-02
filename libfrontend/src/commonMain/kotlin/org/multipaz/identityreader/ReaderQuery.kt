@@ -58,6 +58,12 @@ enum class ReaderQuery(
     IDENTIFICATION(
         displayName = "Identification",
     ),
+    HGV_LICENCE(
+        displayName = "HGV licence",
+    ),
+    MEDICAL_MARKER(
+        displayName = "Medical marker",
+    ),
     CUSTOM(
         displayName = "Custom",
     ),
@@ -72,6 +78,8 @@ enum class ReaderQuery(
     fun mdlDataElements(customDataElements: List<String>): List<String> = when (this) {
         AGE_OVER_18 -> listOf("age_over_18", "portrait")
         IDENTIFICATION -> IDENTIFICATION_MDL_DATA_ELEMENTS
+        HGV_LICENCE,
+        MEDICAL_MARKER -> listOf("driving_privileges", "portrait")
         CUSTOM -> customDataElements.distinct()
     }
 
@@ -238,7 +246,10 @@ suspend fun generateEncodedDeviceRequest(
             iso23220Ns.put("age_over_18", intentToRetain)
             iso23220Ns.put("portrait", intentToRetain)
         }
-        // Custom field names are mDL ones, so only the mDL is requested.
+        // Driving privileges are only in the mDL, and custom field names are mDL ones, so only
+        // the mDL is requested.
+        ReaderQuery.HGV_LICENCE,
+        ReaderQuery.MEDICAL_MARKER,
         ReaderQuery.CUSTOM -> {}
         ReaderQuery.IDENTIFICATION -> {
             iso23220Ns.put("given_name", intentToRetain)
