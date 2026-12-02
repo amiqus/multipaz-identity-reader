@@ -11,7 +11,8 @@ import org.multipaz.util.Logger
 
 // Functions for the reader key used by ReaderAuthMethod.DEVICE_KEY. The key is created in
 // [SecureArea] (Android Keystore on Android) and never leaves the device: the signer certifies it
-// from a CSR, and the certificate chain it sends back is stored in SettingsModel.
+// from a CSR, and the certificate chain it sends back is stored in SettingsModel. Each
+// [ReaderEnvironment] has its own key and chain; every function defaults to the selected one.
 
 private const val TAG = "DeviceReaderKey"
 
@@ -21,7 +22,8 @@ private const val CSR_ORGANIZATION = "Amiqus Resolution Limited"
 private const val CSR_COMMON_NAME = "Amiqus Demo Verifier"
 
 /**
- * Creates a new device reader key, replacing any existing one along with its certificate chain.
+ * Creates a new device reader key for [environment], replacing any existing one along with its
+ * certificate chain. Other environments' keys are left alone.
  *
  * @param createKeySettings settings for the key, e.g. to use StrongBox. Must give a P-256 key.
  * @return a DER-encoded CSR for the new key, to send to the signer.
@@ -29,12 +31,13 @@ private const val CSR_COMMON_NAME = "Amiqus Demo Verifier"
 suspend fun generateDeviceReaderKey(
     settingsModel: SettingsModel,
     secureArea: SecureArea,
-    createKeySettings: CreateKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256)
+    createKeySettings: CreateKeySettings = CreateKeySettings(algorithm = Algorithm.ESP256),
+    environment: ReaderEnvironment = settingsModel.readerEnvironment.value
 ): ByteString {
-    deleteDeviceReaderKey(settingsModel, secureArea)
+    deleteDeviceReaderKey(settingsModel, secureArea, environment)
     val keyInfo = secureArea.createKey(null, createKeySettings)
-    settingsModel.deviceReaderKeyAlias.value = keyInfo.alias
-    return getDeviceReaderCsr(settingsModel, secureArea)
+    settingsModel.deviceReaderKeyAlias(environment).value = keyInfo.alias
+    return getDeviceReaderCsr(settingsModel, secureArea, environment)
 }
 
 /**
@@ -42,8 +45,14 @@ suspend fun generateDeviceReaderKey(
  *
  * @throws IllegalStateException if there is no device reader key.
  */
-suspend fun getDeviceReaderCsr(settingsModel: SettingsModel, secureArea: SecureArea): ByteString {
-    val alias = checkNotNull(settingsModel.deviceReaderKeyAlias.value) { "No device reader key" }
+suspend fun getDeviceReaderCsr(
+    settingsModel: SettingsModel,
+    secureArea: SecureArea,
+    environment: ReaderEnvironment = settingsModel.readerEnvironment.value
+): ByteString {
+    val alias = checkNotNull(settingsModel.deviceReaderKeyAlias(environment).value) {
+        "No ${environment.displayName.lowercase()} device reader key"
+    }
     val keyInfo = secureArea.getKeyInfo(alias)
     return generateCsr(
         key = AsymmetricKey.AnonymousSecureAreaBased(alias, secureArea, keyInfo),
@@ -67,9 +76,12 @@ suspend fun getDeviceReaderCsr(settingsModel: SettingsModel, secureArea: SecureA
 suspend fun importDeviceReaderCertChain(
     settingsModel: SettingsModel,
     secureArea: SecureArea,
-    certChain: X509CertChain
+    certChain: X509CertChain,
+    environment: ReaderEnvironment = settingsModel.readerEnvironment.value
 ) {
-    val alias = checkNotNull(settingsModel.deviceReaderKeyAlias.value) { "No device reader key" }
+    val alias = checkNotNull(settingsModel.deviceReaderKeyAlias(environment).value) {
+        "No ${environment.displayName.lowercase()} device reader key"
+    }
     require(certChain.certificates.size >= 2) {
         "The file has only the reader certificate. Ask the signer for the chain file (…-chain.pem)"
     }
@@ -79,7 +91,7 @@ suspend fun importDeviceReaderCertChain(
     require(certChain.validate()) {
         "Certificate chain did not validate"
     }
-    settingsModel.deviceReaderCertChain.value = certChain
+    settingsModel.deviceReaderCertChain(environment).value = certChain
 }
 
 /**
@@ -106,10 +118,11 @@ private const val PEM_CERT_BEGIN = "-----BEGIN CERTIFICATE-----"
  */
 suspend fun getDeviceReaderKey(
     settingsModel: SettingsModel,
-    secureArea: SecureArea
+    secureArea: SecureArea,
+    environment: ReaderEnvironment = settingsModel.readerEnvironment.value
 ): AsymmetricKey.X509CertifiedSecureAreaBased? {
-    val alias = settingsModel.deviceReaderKeyAlias.value ?: return null
-    val certChain = settingsModel.deviceReaderCertChain.value ?: return null
+    val alias = settingsModel.deviceReaderKeyAlias(environment).value ?: return null
+    val certChain = settingsModel.deviceReaderCertChain(environment).value ?: return null
     return AsymmetricKey.X509CertifiedSecureAreaBased(
         certChain = certChain,
         alias = alias,
@@ -119,16 +132,20 @@ suspend fun getDeviceReaderKey(
 }
 
 /**
- * Deletes the device reader key, if any, and its certificate chain.
+ * Deletes the device reader key for [environment], if any, and its certificate chain.
  */
-suspend fun deleteDeviceReaderKey(settingsModel: SettingsModel, secureArea: SecureArea) {
-    settingsModel.deviceReaderKeyAlias.value?.let { alias ->
+suspend fun deleteDeviceReaderKey(
+    settingsModel: SettingsModel,
+    secureArea: SecureArea,
+    environment: ReaderEnvironment = settingsModel.readerEnvironment.value
+) {
+    settingsModel.deviceReaderKeyAlias(environment).value?.let { alias ->
         try {
             secureArea.deleteKey(alias)
         } catch (e: Throwable) {
             Logger.w(TAG, "Error deleting device reader key", e)
         }
     }
-    settingsModel.deviceReaderKeyAlias.value = null
-    settingsModel.deviceReaderCertChain.value = null
+    settingsModel.deviceReaderKeyAlias(environment).value = null
+    settingsModel.deviceReaderCertChain(environment).value = null
 }

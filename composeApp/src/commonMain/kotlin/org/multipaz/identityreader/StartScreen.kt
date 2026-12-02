@@ -1,10 +1,12 @@
 package org.multipaz.identityreader
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -27,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -436,16 +439,25 @@ private fun StartScreenWithPermissions(
         }
 
         OutlinedButton(
-            onClick = { onScanQrClicked() }
+            onClick = { onScanQrClicked() },
+            shape = RoundedCornerShape(16.dp),
+            // Fixed brand colours, the same in light and dark theme.
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = Color(0xFF017609),
+                contentColor = Color.White
+            ),
+            border = null,
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
         ) {
             Icon(
                 painter = painterResource(Res.drawable.qr_icon),
                 contentDescription = null,
-                modifier = Modifier.size(ButtonDefaults.IconSize)
+                modifier = Modifier.size(28.dp)
             )
-            Spacer(modifier = Modifier.size(ButtonDefaults.IconSpacing))
+            Spacer(modifier = Modifier.size(12.dp))
             Text(
-                text = "Scan QR Code"
+                text = "Scan QR Code",
+                style = MaterialTheme.typography.titleLarge
             )
         }
     }

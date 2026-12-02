@@ -260,7 +260,7 @@ distributed in lists from a trusted provider, called a VICAL (Verified Issuer Ce
 
                 Text(
                     modifier = Modifier.padding(vertical = 16.dp),
-                    text = "Built-in",
+                    text = "Built-in (${settingsModel.readerEnvironment.value.displayName})",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.secondary,

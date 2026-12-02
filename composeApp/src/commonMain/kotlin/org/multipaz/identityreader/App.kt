@@ -260,12 +260,14 @@ class App(
         LaunchedEffect(Unit) {
             if (!isReaderBackendEnabled) {
                 Logger.i(TAG, "No reader backend configured; using bundled trusted issuers")
-                try {
-                    loadBundledIssuers(builtInTrustManager, settingsModel)
-                } catch (e: Throwable) {
-                    Logger.e(TAG, "Error loading bundled trusted issuers", e)
+                // Reload whenever the environment changes. Never completes.
+                settingsModel.readerEnvironment.collect { environment ->
+                    try {
+                        loadBundledIssuers(builtInTrustManager, settingsModel, environment)
+                    } catch (e: Throwable) {
+                        Logger.e(TAG, "Error loading bundled trusted issuers for $environment", e)
+                    }
                 }
-                return@LaunchedEffect
             }
             coroutineScope.launch {
                 while (true) {

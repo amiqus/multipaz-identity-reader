@@ -215,6 +215,7 @@ enum class ReaderQuery(
                 message = "Built DeviceRequest for \"$displayName\" (${deviceRequest.size} bytes)",
                 outcome = if (missingReaderAuth) DemoOutcome.WARN else null,
                 details = listOfNotNull(
+                    "Environment: ${settingsModel.readerEnvironment.value.displayName}",
                     "Reader authentication method: $authMethod",
                     if (missingReaderAuth) "No reader key available, so the request is not signed" else null,
                 ) + description.details,

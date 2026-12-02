@@ -14,6 +14,7 @@ and synthetic test data only.
 | Reader auth is signed with `ES256` (COSE −7), not `ESP256` (−9) | `libfrontend/…/ReaderQuery.kt` | GOV.UK Wallet rejects RFC 9864 fully-specified algorithms with `unsupportedReaderAuthAlgorithm` |
 | Reader `x5chain` leaves out a self-signed root at the end of the imported chain. The full chain is kept for local validation. | `libfrontend/…/ReaderQuery.kt` | GOV.UK Wallet rejects a reader chain that includes the root with `untrustedReaderCertificate` |
 | Bundled trusted issuers, loaded on first launch when there's no backend: the GOV.UK sandbox document signer (a stopgap until GDS sends the sandbox IACA), and DVLA's non-prod `mDL IACA Root` for the 2026-12-09 event | `BundledIssuers.kt`, `App.kt`, `composeResources/files/trusted-issuers/` | No manual issuer import, and no reliance on venue Wi-Fi. Bump `BUNDLED_ISSUERS_VERSION` whenever the list changes. Before the event, re-check DVLA's `mdoc_iacas_uri` (`https://credential-issuer-nonprod.dvla.gov.uk/gov-uk/iacas`) and compare the fingerprint `3885aa9c…ce62a9`. |
+| **Sandbox / Production environments**, chosen in Settings or on the Reader identity screen. Each has its own device reader key and certificate chain, and its own bundled issuers: Sandbox trusts the GOV.UK sandbox DSC and DVLA's non-prod IACA, Production trusts only DVLA's production `mDL IACA Root` (`https://credential-issuer.dvla.gov.uk/gov-uk/iacas`, cert SHA-256 `c8ba1458…385e5b`). The selected environment shows as a badge on *Requesting data as* and is logged with every request. Existing installs start in Sandbox with their key and certificate untouched. | `libfrontend/…/ReaderEnvironment.kt`, `SettingsModel.kt`, `DeviceReaderKey.kt`, `ReaderQuery.kt`, `BundledIssuers.kt`, `ReaderEnvironmentUi.kt`, `ReaderIdentityScreen.kt`, `RequestingData.kt`, `SettingsDialog.kt`, `TrustedIssuersScreen.kt`, `App.kt` | Sandbox and production GOV.UK Wallets trust different Verifier CAs, and a request carries one reader chain, so the verifier can't serve both at once. Separate keys mean revoking or replacing one doesn't affect the other. Trusting only the selected environment's issuers means a sandbox licence fails in production mode. |
 | The issuer certificate chain of every received document is logged (public certificates only) | `ShowResultsScreen.kt` | Identifies a missing issuer root, e.g. DVLA's at the event |
 | No backend by default, so the app never contacts `identityreader.multipaz.org` | `composeApp/build.gradle.kts`, `ReaderBackendConfig.kt`, `App.kt`, `StartScreen.kt`, `SettingsDialog.kt`, `ReaderIdentityScreen.kt` | We use our own GOV.UK-issued reader certificate, not Multipaz's CA. No trust list or Google sign-in. The settings menu (profile icon) still works, without the Google account card. |
 | **Device reader key**: the app generates a P-256 reader key in Android Keystore (StrongBox when the phone has it), shares a CSR (`C=GB, O=Amiqus Resolution Limited, CN=Amiqus Demo Verifier`), and imports the certificate chain the Amiqus signer sends back. A reader certificate without its chain is rejected, because the wallet needs the intermediates. | `libfrontend/…/Csr.kt`, `DeviceReaderKey.kt`, `PlatformUtils*.kt`, `ReaderQuery.kt`, `ReaderIdentityScreen.kt` | The reader's private key never leaves the phone, so there's no `.p12` or passphrase to hand around. Each phone gets its own certificate. Tested end to end with GOV.UK Wallet (sandbox) on 2026-11-23. |
@@ -28,8 +29,8 @@ and synthetic test data only.
 | `NOTICE` file and this section | repo root | Apache 2.0 §4(b): state that files were changed |
 
 The Kotlin package (`org.multipaz.identityreader`) is unchanged, to keep merges from upstream simple.
-**Still to do:** replace the launcher icon (`composeApp/src/androidMain/res/mipmap-*`,
-`composeResources/drawable/app_icon.webp`) with an Amiqus icon.
+**Still to do:** replace the in-app icon (`composeResources/drawable/app_icon.webp`) with an
+Amiqus icon.
 
 To re-enable the Multipaz backend features, build with `IDENTITY_READER_BACKEND_URL` set.
 
@@ -50,23 +51,28 @@ build signed by a different key must uninstall it before installing this one.
 ### Using it
 
 1. Build and install: `./gradlew :composeApp:installDebug` (phone connected over USB)
-2. Get the phone a reader certificate (once per phone, and again when it expires after ~90 days):
-   1. Tap **Requesting data as** on the start screen (or profile icon → **Reader identity**) →
-      *Use this device's reader key*. The app creates the key and shows its certificate signing
+2. Get the phone a reader certificate (once per phone and environment, and again when it expires
+   after ~90 days):
+   1. Tap **Requesting data as** on the start screen (or profile icon → **Reader identity**),
+      choose **Sandbox** or **Production**, then *Use this device's reader key* (or *Generate a
+      key*). The app creates the key and shows its certificate signing
       request (CSR). The status says whether the key is in StrongBox or the TEE.
-   2. Tap **Share** and send the CSR to someone who can sign with the Amiqus sub-CA (see the
-      `amiqus-reader-ca` repo). The CSR holds only the public key, so email or chat is fine.
+   2. Tap **Share** and send the CSR to someone who can sign with the Amiqus sub-CA for that
+      environment (see the `amiqus-reader-ca` repo). The CSR holds only the public key, so email or chat is fine.
    3. They send back the **chain file** (`…-chain.pem`: reader certificate, Amiqus sub-CA, GOV.UK
       Verifier CA). Put it on the phone (e.g. `adb push reader-chain.pem /sdcard/Download/`), then
       tap **Import certificate** and choose it. The app checks it's for this phone's key and that
       the chain is valid. It rejects a file with only the reader certificate.
    4. The status changes to *Certified as … valid until …*, and the start screen says
       *Using this device's reader key*.
-3. Choose a request, tap *Scan QR*, and scan the GOV.UK Wallet holder's proximity-share QR code
+3. Check the badge on *Requesting data as* matches the holder's wallet (sandbox TestFlight build or
+   production app). Switch in Settings if not.
+4. Choose a request, tap *Scan QR*, and scan the GOV.UK Wallet holder's proximity-share QR code
 
 To get the CSR again, tap **Share certificate signing request**. It's for the same key, so a
 certificate issued for an earlier copy still imports. **Don't tap *Generate a new key*** unless you
-mean to replace the key: its certificate stops working.
+mean to replace the key: its certificate stops working. It only replaces the selected
+environment's key.
 
 **Fallback: PKCS#12.** Profile icon → **Reader identity** → *Use reader certificate from PKCS#12
 file* → choose `reader.p12`. The full chain including the root is fine.

@@ -38,7 +38,8 @@ fun RequestingData(
     val method = settingsModel.readerAuthMethod.collectAsState()
     val googleIdentity = settingsModel.readerAuthMethodGoogleIdentity.collectAsState()
     val signedIn = settingsModel.signedIn.collectAsState()
-    val deviceCertChain = settingsModel.deviceReaderCertChain.collectAsState()
+    val environment = settingsModel.readerEnvironment.collectAsState()
+    val deviceCertChain = settingsModel.deviceReaderCertChain(environment.value).collectAsState()
     val (text, iconFn) = when (method.value) {
         ReaderAuthMethod.NO_READER_AUTH -> {
             Pair(
@@ -69,7 +70,7 @@ fun RequestingData(
                 if (deviceCertChain.value != null) {
                     "Using this device's reader key"
                 } else {
-                    "Reader key not certified yet"
+                    "Reader key not certified yet, requests won't be signed"
                 },
                 @Composable {
                     Icon(
@@ -119,12 +120,18 @@ fun RequestingData(
             .clickable { onClicked() },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = "Requesting data as",
-            fontStyle = FontStyle.Italic,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.secondary
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, alignment = Alignment.Start),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Requesting data as",
+                fontStyle = FontStyle.Italic,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary
+            )
+            ReaderEnvironmentBadge(settingsModel = settingsModel)
+        }
         Spacer(modifier = Modifier.height(8.dp))
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp, alignment = Alignment.Start),

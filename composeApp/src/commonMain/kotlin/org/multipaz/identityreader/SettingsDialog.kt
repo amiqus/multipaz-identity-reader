@@ -172,6 +172,8 @@ fun SettingsDialog(
                     modifier = Modifier.padding(horizontal = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp, alignment = Alignment.Top)
                 ) {
+                    ReaderEnvironmentSelector(settingsModel = settingsModel)
+
                     SettingsItem(
                         text = { Text("Reader identity") },
                         leadingIcon = {

@@ -79,6 +79,7 @@ class SettingsModel private constructor(
                     List::class -> dataItem.asArray.map { item -> (item as Tstr).value }
                     EcCurve::class -> EcCurve.entries.find { it.name == dataItem.asTstr }
                     ReaderAuthMethod::class -> ReaderAuthMethod.entries.find { it.name == dataItem.asTstr }
+                    ReaderEnvironment::class -> ReaderEnvironment.entries.find { it.name == dataItem.asTstr }
                     EcPrivateKey::class -> EcPrivateKey.fromDataItem(dataItem)
                     X509CertChain::class -> X509CertChain.fromDataItem(dataItem)
                     SignInWithGoogleUserData::class -> SignInWithGoogleUserData.fromDataItem(dataItem)
@@ -108,6 +109,7 @@ class SettingsModel private constructor(
                             }
                             EcCurve::class -> (newValue as EcCurve).name.toDataItem()
                             ReaderAuthMethod::class -> (newValue as ReaderAuthMethod).name.toDataItem()
+                            ReaderEnvironment::class -> (newValue as ReaderEnvironment).name.toDataItem()
                             EcPrivateKey::class -> (newValue as EcPrivateKey).toDataItem()
                             X509CertChain::class -> (newValue as X509CertChain).toDataItem()
                             SignInWithGoogleUserData::class -> (newValue as SignInWithGoogleUserData).toDataItem()
@@ -143,12 +145,17 @@ class SettingsModel private constructor(
         bind(customQueryDataElements, "customQueryDataElements", IDENTIFICATION_MDL_DATA_ELEMENTS)
         bind(builtInIssuersUpdatedAt, "builtInIssuersUpdatedAt", Instant.DISTANT_PAST)
         bind(builtInIssuersVersion, "builtInIssuersVersion", Long.MIN_VALUE)
+        bind(builtInIssuersEnvironment, "builtInIssuersEnvironment", null)
+        bind(readerEnvironment, "readerEnvironment", ReaderEnvironment.SANDBOX)
         bind(readerAuthMethod, "readerAuthMethod", ReaderAuthMethod.DEVICE_KEY)
         bind(readerAuthMethodGoogleIdentity, "readerAuthMethodGoogleIdentity", null)
         bind(customReaderAuthKey, "customReaderAuthKey", null)
         bind(customReaderAuthCertChain, "customReaderAuthCertChain", null)
-        bind(deviceReaderKeyAlias, "deviceReaderKeyAlias", null)
-        bind(deviceReaderCertChain, "deviceReaderCertChain", null)
+        // The sandbox key keeps the storage keys from before there were environments.
+        bind(sandboxDeviceReaderKeyAlias, "deviceReaderKeyAlias", null)
+        bind(sandboxDeviceReaderCertChain, "deviceReaderCertChain", null)
+        bind(productionDeviceReaderKeyAlias, "productionDeviceReaderKeyAlias", null)
+        bind(productionDeviceReaderCertChain, "productionDeviceReaderCertChain", null)
         bind(explicitlySignedOut, "explicitlySignedOut", false)
         bind(signedIn, "signedIn", null)
         bind(tosAgreedTo, "tosAgreedTo", false)
@@ -166,12 +173,16 @@ class SettingsModel private constructor(
     val customQueryDataElements = MutableStateFlow<List<String>>(IDENTIFICATION_MDL_DATA_ELEMENTS)
     val builtInIssuersUpdatedAt = MutableStateFlow<Instant>(Instant.DISTANT_PAST)
     val builtInIssuersVersion = MutableStateFlow<Long>(Long.MIN_VALUE)
+    val builtInIssuersEnvironment = MutableStateFlow<ReaderEnvironment?>(null)
+    val readerEnvironment = MutableStateFlow<ReaderEnvironment>(ReaderEnvironment.SANDBOX)
     val readerAuthMethod = MutableStateFlow<ReaderAuthMethod>(ReaderAuthMethod.DEVICE_KEY)
     val readerAuthMethodGoogleIdentity = MutableStateFlow<ReaderIdentity?>(null)
     val customReaderAuthKey = MutableStateFlow<EcPrivateKey?>(null)
     val customReaderAuthCertChain = MutableStateFlow<X509CertChain?>(null)
-    val deviceReaderKeyAlias = MutableStateFlow<String?>(null)
-    val deviceReaderCertChain = MutableStateFlow<X509CertChain?>(null)
+    private val sandboxDeviceReaderKeyAlias = MutableStateFlow<String?>(null)
+    private val sandboxDeviceReaderCertChain = MutableStateFlow<X509CertChain?>(null)
+    private val productionDeviceReaderKeyAlias = MutableStateFlow<String?>(null)
+    private val productionDeviceReaderCertChain = MutableStateFlow<X509CertChain?>(null)
     val explicitlySignedOut = MutableStateFlow<Boolean>(false)
     val signedIn = MutableStateFlow<SignInWithGoogleUserData?>(null)
     val tosAgreedTo = MutableStateFlow<Boolean>(false)
@@ -181,4 +192,16 @@ class SettingsModel private constructor(
     val insertNfcPollingFrames = MutableStateFlow<Boolean>(true)
     val showLogPanel = MutableStateFlow<Boolean>(true)
     val verboseLogging = MutableStateFlow<Boolean>(true)
+
+    fun deviceReaderKeyAlias(environment: ReaderEnvironment): MutableStateFlow<String?> =
+        when (environment) {
+            ReaderEnvironment.SANDBOX -> sandboxDeviceReaderKeyAlias
+            ReaderEnvironment.PRODUCTION -> productionDeviceReaderKeyAlias
+        }
+
+    fun deviceReaderCertChain(environment: ReaderEnvironment): MutableStateFlow<X509CertChain?> =
+        when (environment) {
+            ReaderEnvironment.SANDBOX -> sandboxDeviceReaderCertChain
+            ReaderEnvironment.PRODUCTION -> productionDeviceReaderCertChain
+        }
 }

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
@@ -78,8 +79,9 @@ fun ReaderIdentityScreen(
     val availableReaderIdentities = mutableStateOf<List<ReaderIdentity>?>(null)
 
     val secureArea = readerBackendClient.secureArea
-    val deviceKeyAlias = settingsModel.deviceReaderKeyAlias.collectAsState()
-    val deviceCertChain = settingsModel.deviceReaderCertChain.collectAsState()
+    val environment = settingsModel.readerEnvironment.collectAsState()
+    val deviceKeyAlias = settingsModel.deviceReaderKeyAlias(environment.value).collectAsState()
+    val deviceCertChain = settingsModel.deviceReaderCertChain(environment.value).collectAsState()
     val deviceKeyStorage = remember { mutableStateOf<String?>(null) }
     val showCsrDialog = remember { mutableStateOf<String?>(null) }
     val showRegenerateDialog = remember { mutableStateOf(false) }
@@ -96,12 +98,15 @@ fun ReaderIdentityScreen(
     }
 
     fun generateDeviceKey() {
+        // Captured now so switching environment while this runs can't mix up the keys.
+        val keyEnvironment = environment.value
         coroutineScope.launch {
             try {
                 val csr = generateDeviceReaderKey(
                     settingsModel = settingsModel,
                     secureArea = secureArea,
-                    createKeySettings = getPlatformUtils().deviceReaderKeySettings()
+                    createKeySettings = getPlatformUtils().deviceReaderKeySettings(),
+                    environment = keyEnvironment
                 )
                 settingsModel.readerAuthMethod.value = ReaderAuthMethod.DEVICE_KEY
                 showCsrDialog.value = csrToPem(csr)
@@ -118,10 +123,11 @@ fun ReaderIdentityScreen(
         allowMultiple = false,
         onResult = { files ->
             if (files.isNotEmpty()) {
+                val keyEnvironment = environment.value
                 coroutineScope.launch {
                     try {
                         val certChain = X509CertChain(parseCertificates(files[0]))
-                        importDeviceReaderCertChain(settingsModel, secureArea, certChain)
+                        importDeviceReaderCertChain(settingsModel, secureArea, certChain, keyEnvironment)
                         settingsModel.readerAuthMethod.value = ReaderAuthMethod.DEVICE_KEY
                     } catch (e: Throwable) {
                         Logger.e(TAG, "Error importing device reader certificate", e)
@@ -158,8 +164,10 @@ fun ReaderIdentityScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Send this to the Amiqus reader signer, then import the certificate " +
-                                "they send back. It contains only this device's public key."
+                        text = "Send this to the Amiqus reader signer for the " +
+                                "${environment.value.displayName.lowercase()} Verifier CA, then " +
+                                "import the certificate chain they send back. It contains only " +
+                                "this device's public key."
                     )
                     SelectionContainer {
                         Text(
@@ -198,8 +206,9 @@ fun ReaderIdentityScreen(
             },
             text = {
                 Text(
-                    text = "The current key and its certificate will be deleted. You'll need a new " +
-                            "certificate from the Amiqus reader signer."
+                    text = "The current ${environment.value.displayName.lowercase()} key and its " +
+                            "certificate will be deleted. You'll need a new certificate from the " +
+                            "Amiqus reader signer. Other environments' keys aren't affected."
                 )
             }
         )
@@ -309,6 +318,21 @@ sign the request. The wallet receiving the request may use this to inform the id
 the request is from
                     """.trimIndent().replace("\n", " ").trim(),
                 )
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Environment",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Sandbox and production wallets trust different reader certificates, " +
+                            "so each environment has its own key on this device and its own " +
+                            "trusted issuers",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+                ReaderEnvironmentSelector(settingsModel = settingsModel)
 
                 val entries = mutableListOf<@Composable () -> Unit>()
                 entries.add {
@@ -526,6 +550,27 @@ the request is from
                     entries = entries
                 )
 
+                if (readerAuthMethod.value == ReaderAuthMethod.DEVICE_KEY && deviceKeyAlias.value == null) {
+                    EntryList(
+                        title = "This device's ${environment.value.displayName.lowercase()} reader key",
+                        entries = listOf(
+                            {
+                                EntryItem(
+                                    key = "Status",
+                                    valueText = "No key yet, so requests won't be signed.",
+                                )
+                            },
+                            {
+                                EntryItem(
+                                    modifier = Modifier.clickable { generateDeviceKey() },
+                                    key = "Generate a key",
+                                    valueText = "Creates the key and a certificate signing request",
+                                )
+                            },
+                        )
+                    )
+                }
+
                 if (readerAuthMethod.value == ReaderAuthMethod.DEVICE_KEY && deviceKeyAlias.value != null) {
                     val cert = deviceCertChain.value?.certificates?.first()
                     val status = when {
@@ -539,7 +584,7 @@ the request is from
                                 "valid until ${cert.validityNotAfter.toString().substringBefore('T')}"
                     }
                     EntryList(
-                        title = "This device's reader key",
+                        title = "This device's ${environment.value.displayName.lowercase()} reader key",
                         entries = listOf(
                             {
                                 EntryItem(
@@ -552,8 +597,9 @@ the request is from
                                     modifier = Modifier.clickable {
                                         coroutineScope.launch {
                                             try {
-                                                showCsrDialog.value =
-                                                    csrToPem(getDeviceReaderCsr(settingsModel, secureArea))
+                                                showCsrDialog.value = csrToPem(
+                                                    getDeviceReaderCsr(settingsModel, secureArea, environment.value)
+                                                )
                                             } catch (e: Throwable) {
                                                 Logger.e(TAG, "Error generating CSR", e)
                                                 showImportErrorDialog.value = "Generating the request failed: $e"
@@ -597,7 +643,7 @@ the request is from
                                                 settingsModel.customReaderAuthCertChain.value?.let(onShowCertificateChain)
                                             }
                                             ReaderAuthMethod.DEVICE_KEY -> {
-                                                settingsModel.deviceReaderCertChain.value?.let(onShowCertificateChain)
+                                                deviceCertChain.value?.let(onShowCertificateChain)
                                             }
                                             ReaderAuthMethod.IDENTITY_FROM_GOOGLE_ACCOUNT -> {
                                                 coroutineScope.launch {

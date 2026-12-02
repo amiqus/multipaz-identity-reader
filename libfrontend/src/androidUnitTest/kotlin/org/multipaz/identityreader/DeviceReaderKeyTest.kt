@@ -23,6 +23,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.time.Clock
@@ -72,7 +73,7 @@ class DeviceReaderKeyTest {
     fun generateCreatesKeyAndCsrButNoCertifiedKeyYet() = runBlocking {
         val csr = generateDeviceReaderKey(settingsModel, secureArea)
 
-        val alias = assertNotNull(settingsModel.deviceReaderKeyAlias.value)
+        val alias = assertNotNull(settingsModel.deviceReaderKeyAlias(ReaderEnvironment.SANDBOX).value)
         assertCsrSignedBy(csr, secureArea.getKeyInfo(alias).publicKey)
         assertNull(getDeviceReaderKey(settingsModel, secureArea))
     }
@@ -80,7 +81,7 @@ class DeviceReaderKeyTest {
     @Test
     fun importedChainForTheKeyGivesACertifiedKey() = runBlocking {
         generateDeviceReaderKey(settingsModel, secureArea)
-        val publicKey = secureArea.getKeyInfo(settingsModel.deviceReaderKeyAlias.value!!).publicKey
+        val publicKey = secureArea.getKeyInfo(settingsModel.deviceReaderKeyAlias(ReaderEnvironment.SANDBOX).value!!).publicKey
         val chain = X509CertChain(listOf(issue(publicKey, X500Name.fromName("CN=Reader")), caCert))
 
         importDeviceReaderCertChain(settingsModel, secureArea, chain)
@@ -100,7 +101,7 @@ class DeviceReaderKeyTest {
         assertFailsWith<IllegalArgumentException> {
             importDeviceReaderCertChain(settingsModel, secureArea, chain)
         }
-        assertNull(settingsModel.deviceReaderCertChain.value)
+        assertNull(settingsModel.deviceReaderCertChain(ReaderEnvironment.SANDBOX).value)
     }
 
     @Test
@@ -115,13 +116,13 @@ class DeviceReaderKeyTest {
     @Test
     fun readerCertificateWithoutItsChainIsRejected() = runBlocking {
         generateDeviceReaderKey(settingsModel, secureArea)
-        val publicKey = secureArea.getKeyInfo(settingsModel.deviceReaderKeyAlias.value!!).publicKey
+        val publicKey = secureArea.getKeyInfo(settingsModel.deviceReaderKeyAlias(ReaderEnvironment.SANDBOX).value!!).publicKey
         val leafOnly = X509CertChain(listOf(issue(publicKey, X500Name.fromName("CN=Reader"))))
 
         assertFailsWith<IllegalArgumentException> {
             importDeviceReaderCertChain(settingsModel, secureArea, leafOnly)
         }
-        assertNull(settingsModel.deviceReaderCertChain.value)
+        assertNull(settingsModel.deviceReaderCertChain(ReaderEnvironment.SANDBOX).value)
     }
 
     @Test
@@ -136,7 +137,7 @@ class DeviceReaderKeyTest {
     @Test
     fun generatingAgainReplacesKeyAndClearsChain() = runBlocking {
         generateDeviceReaderKey(settingsModel, secureArea)
-        val oldAlias = settingsModel.deviceReaderKeyAlias.value!!
+        val oldAlias = settingsModel.deviceReaderKeyAlias(ReaderEnvironment.SANDBOX).value!!
         val publicKey = secureArea.getKeyInfo(oldAlias).publicKey
         importDeviceReaderCertChain(
             settingsModel,
@@ -146,8 +147,48 @@ class DeviceReaderKeyTest {
 
         generateDeviceReaderKey(settingsModel, secureArea)
 
-        assertNull(settingsModel.deviceReaderCertChain.value)
+        assertNull(settingsModel.deviceReaderCertChain(ReaderEnvironment.SANDBOX).value)
         assertFailsWith<Throwable> { secureArea.getKeyInfo(oldAlias) }
         Unit
+    }
+
+    @Test
+    fun environmentsHaveSeparateKeysAndChains() = runBlocking {
+        generateDeviceReaderKey(settingsModel, secureArea, environment = ReaderEnvironment.SANDBOX)
+        val sandboxAlias = settingsModel.deviceReaderKeyAlias(ReaderEnvironment.SANDBOX).value!!
+        val sandboxKey = secureArea.getKeyInfo(sandboxAlias).publicKey
+        val sandboxChain = X509CertChain(listOf(issue(sandboxKey, X500Name.fromName("CN=Sandbox")), caCert))
+        importDeviceReaderCertChain(settingsModel, secureArea, sandboxChain, ReaderEnvironment.SANDBOX)
+
+        generateDeviceReaderKey(settingsModel, secureArea, environment = ReaderEnvironment.PRODUCTION)
+        val productionAlias = settingsModel.deviceReaderKeyAlias(ReaderEnvironment.PRODUCTION).value!!
+
+        // Making the production key leaves the sandbox key and chain in place.
+        assertNotEquals(sandboxAlias, productionAlias)
+        assertEquals(sandboxKey, secureArea.getKeyInfo(sandboxAlias).publicKey)
+        assertEquals(sandboxChain, settingsModel.deviceReaderCertChain(ReaderEnvironment.SANDBOX).value)
+        assertNull(settingsModel.deviceReaderCertChain(ReaderEnvironment.PRODUCTION).value)
+
+        // The sandbox chain isn't for the production key.
+        assertFailsWith<IllegalArgumentException> {
+            importDeviceReaderCertChain(settingsModel, secureArea, sandboxChain, ReaderEnvironment.PRODUCTION)
+        }
+        Unit
+    }
+
+    @Test
+    fun selectedEnvironmentPicksTheKey() = runBlocking {
+        generateDeviceReaderKey(settingsModel, secureArea, environment = ReaderEnvironment.SANDBOX)
+        val sandboxKey = secureArea.getKeyInfo(
+            settingsModel.deviceReaderKeyAlias(ReaderEnvironment.SANDBOX).value!!
+        ).publicKey
+        val sandboxChain = X509CertChain(listOf(issue(sandboxKey, X500Name.fromName("CN=Sandbox")), caCert))
+        importDeviceReaderCertChain(settingsModel, secureArea, sandboxChain, ReaderEnvironment.SANDBOX)
+
+        settingsModel.readerEnvironment.value = ReaderEnvironment.PRODUCTION
+        assertNull(getDeviceReaderKey(settingsModel, secureArea))
+
+        settingsModel.readerEnvironment.value = ReaderEnvironment.SANDBOX
+        assertEquals(sandboxChain, assertNotNull(getDeviceReaderKey(settingsModel, secureArea)).certChain)
     }
 }
