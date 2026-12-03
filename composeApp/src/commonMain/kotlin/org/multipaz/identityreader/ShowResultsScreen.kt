@@ -65,6 +65,8 @@ import kotlin.time.Instant
 
 private const val TAG = "ShowResultsScreen"
 
+private val statusListFetcher by lazy { httpStatusListFetcher(getPlatformUtils().httpClientEngineFactory) }
+
 @Composable
 fun ShowResultsScreen(
     readerQuery: ReaderQuery,
@@ -115,7 +117,11 @@ fun ShowResultsScreen(
                     ShowResultsScreenValidating()
                 } else if (verificationError.value != null) {
                     ShowResultsScreenFailed(
-                        message = "Document verification failed",
+                        message = if (verificationError.value is CredentialRevokedException) {
+                            "Document revoked"
+                        } else {
+                            "Document verification failed"
+                        },
                         secondaryMessage = verificationError.value?.message,
                         onShowDetailedResults = onShowDetailedResults
                     )
@@ -342,13 +348,15 @@ private suspend fun parseAndVerifyResponse(
                 )
             }
         }
+        val revocationStatus = document.mso.revocationStatus
         event {
-            val status = document.mso.revocationStatus
+            val status = revocationStatus
             val description = describeRevocationStatus(status)
             VerificationEvent(
                 DemoStep.REVOCATION,
                 description.summary,
-                DemoOutcome.WARN,
+                // A status list is checked below; anything else means revocation isn't checked.
+                if (status is RevocationStatus.StatusList) null else DemoOutcome.WARN,
                 description.details + "MSO valid until ${document.mso.validUntil}",
                 listOfNotNull(
                     status?.takeIf { it !is RevocationStatus.UnknownJson }?.let {
@@ -359,6 +367,30 @@ private suspend fun parseAndVerifyResponse(
             )
         }
         require(trustResult.isTrusted) { "Document issuer isn't trusted" }
+
+        // Only checked once the issuer is trusted, since the list URI comes from the signed MSO.
+        // Fails closed: GOV.UK says not to trust a credential whose status can't be checked.
+        if (revocationStatus is RevocationStatus.StatusList) {
+            val result = checkStatusList(revocationStatus, statusListFetcher)
+            event {
+                VerificationEvent(
+                    DemoStep.REVOCATION,
+                    result.summary,
+                    if (result is StatusListCheckResult.Valid) DemoOutcome.PASS else DemoOutcome.FAIL,
+                    result.details,
+                    listOfNotNull(result.statusListJwt?.let { DemoLogPayload.text("Status list JWT", it) })
+                )
+            }
+            when (result) {
+                is StatusListCheckResult.Valid -> {}
+                is StatusListCheckResult.NotValid -> throw CredentialRevokedException(
+                    "The issuer's status list marks this document ${result.label}"
+                )
+                is StatusListCheckResult.Failed -> throw IllegalStateException(
+                    "Couldn't check the document's status: ${result.reason}"
+                )
+            }
+        }
 
         val mdocType = documentTypeRepository.getDocumentTypeForMdoc(document.docType)?.mdocDocumentType
         val resultNs = mutableListOf<ParsedMdocNamespace>()

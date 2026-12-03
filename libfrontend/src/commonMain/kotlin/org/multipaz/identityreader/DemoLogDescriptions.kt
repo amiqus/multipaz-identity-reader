@@ -95,12 +95,12 @@ class RevocationStatusDescription(
 )
 
 /**
- * Describes the status reference an issuer put in the MSO. Revocation isn't checked yet, so this
- * only shows what a check would use. The list index or identifier is left out because it
- * identifies the credential; it's in the MSO payload instead.
+ * Describes the status reference an issuer put in the MSO. Only status lists are checked (see
+ * [checkStatusList]). The list index or identifier is left out because it identifies the
+ * credential; it's in the MSO payload instead.
  */
 fun describeRevocationStatus(status: RevocationStatus?): RevocationStatusDescription {
-    val notChecked = "Not checked: this app doesn't fetch revocation lists yet, so the document " +
+    val notChecked = "Not checked: this app only checks status lists, so the document " +
             "is accepted on its signatures and MSO validity period alone"
     return when (status) {
         null -> RevocationStatusDescription(
@@ -111,12 +111,11 @@ fun describeRevocationStatus(status: RevocationStatus?): RevocationStatusDescrip
             )
         )
         is RevocationStatus.StatusList -> RevocationStatusDescription(
-            "Revocation not checked (status list)",
+            "Status list reference in the MSO",
             listOf(
                 "Mechanism: status list (one status per credential, looked up by index)",
                 "List URI: ${status.uri}",
                 "List signer: ${status.certificate?.describe() ?: "no certificate given in the MSO"}",
-                notChecked,
             )
         )
         is RevocationStatus.IdentifierList -> RevocationStatusDescription(

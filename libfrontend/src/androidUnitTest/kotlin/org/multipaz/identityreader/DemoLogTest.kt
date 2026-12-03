@@ -147,7 +147,7 @@ class DemoLogTest {
         val description = describeRevocationStatus(
             RevocationStatus.StatusList(idx = 4242, uri = "https://issuer.example/status/1", certificate = signer)
         )
-        assertEquals("Revocation not checked (status list)", description.summary)
+        assertEquals("Status list reference in the MSO", description.summary)
         assertContains(description.details, "List URI: https://issuer.example/status/1")
         assertTrue(description.details.any { "CN=Status List Signer" in it })
         assertFalse(description.details.any { "4242" in it })
