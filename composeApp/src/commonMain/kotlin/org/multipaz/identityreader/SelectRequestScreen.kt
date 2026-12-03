@@ -29,6 +29,7 @@ fun SelectRequestScreen(
     onCustomQueryClicked: () -> Unit,
 ) {
     val blePermissionState = rememberBluetoothPermissionState()
+    val bluetoothOnState = rememberBluetoothOnState()
     val coroutineScope = rememberCoroutineScope()
 
     Scaffold(
@@ -45,6 +46,8 @@ fun SelectRequestScreen(
         ) {
             if (!blePermissionState.isGranted) {
                 RequestBluetoothPermission(blePermissionState)
+            } else if (!bluetoothOnState.isOn) {
+                RequestBluetoothOn(bluetoothOnState)
             } else {
                 Column(
                     modifier = Modifier

@@ -65,6 +65,9 @@ import kotlinx.coroutines.isActive
 
 private const val TAG = "StartScreen"
 
+// Background NFC scan attempts before giving up; retries wait 1s, 2s, 4s, 8s.
+private const val NFC_SCAN_MAX_FAILURES = 5
+
 private suspend fun signIn(
     explicitSignIn: Boolean,
     settingsModel: SettingsModel,
@@ -139,6 +142,7 @@ fun StartScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val blePermissionState = rememberBluetoothPermissionState()
+    val bluetoothOnState = rememberBluetoothOnState()
     val showAccountDialog = remember { mutableStateOf(false) }
     val showSignInErrorDialog = remember { mutableStateOf<Throwable?>(null) }
     snackbarHostState = remember { SnackbarHostState() }
@@ -218,6 +222,13 @@ fun StartScreen(
     // upfront if they're not there...
     if (!blePermissionState.isGranted) {
         RequestBluetoothPermission(blePermissionState)
+        return
+    }
+
+    // ...and likewise Bluetooth itself. Leaving this screen also stops the background NFC scan,
+    // which can't work with Bluetooth off.
+    if (!bluetoothOnState.isOn) {
+        RequestBluetoothOn(bluetoothOnState)
         return
     }
 
@@ -322,7 +333,14 @@ private fun StartScreenWithPermissions(
     //
     LaunchedEffect(Unit) {
         if (reader != null && !reader.dialogAlwaysShown) {
+            if (!getPlatformUtils().nfcEnabled || !getPlatformUtils().bluetoothEnabled) {
+                Logger.i(TAG, "NFC or Bluetooth is unavailable or switched off, not scanning in the background")
+                return@LaunchedEffect
+            }
             coroutineScope.launch {
+                // A scan that keeps failing (e.g. Bluetooth off, so BLE advertising fails) used to
+                // retry in a tight loop on the main thread and freeze the app, so back off and give up.
+                var failures = 0
                 while (true) {
                     try {
                         Logger.i(TAG, "Calling reader.scanMdocReader()")
@@ -350,9 +368,19 @@ private fun StartScreenWithPermissions(
                         if (!coroutineScope.isActive) {
                             Logger.e(TAG, "Caught exception while scanning and scope isn't active", e)
                             break
-                        } else {
+                        }
+                        failures++
+                        if (failures == 1) {
                             Logger.e(TAG, "Caught exception while scanning. Retrying", e)
                         }
+                        if (failures >= NFC_SCAN_MAX_FAILURES ||
+                            !getPlatformUtils().nfcEnabled ||
+                            !getPlatformUtils().bluetoothEnabled
+                        ) {
+                            Logger.w(TAG, "Stopped background NFC scanning after $failures failure(s)")
+                            break
+                        }
+                        delay(1.seconds * (1 shl (failures - 1)))
                     }
                 }
             }

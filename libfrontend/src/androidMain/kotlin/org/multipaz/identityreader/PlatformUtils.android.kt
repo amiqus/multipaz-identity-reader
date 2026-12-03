@@ -1,6 +1,8 @@
 package org.multipaz.identityreader
 
+import android.bluetooth.BluetoothManager
 import android.content.Intent
+import android.nfc.NfcAdapter
 import android.os.Build
 import androidx.core.content.FileProvider
 import io.ktor.client.engine.HttpClientEngineFactory
@@ -41,6 +43,14 @@ class AndroidPlatformUtils : PlatformUtils {
             false
         }
     }
+
+    // Some devices declare FEATURE_NFC but have no adapter, so check the adapter itself.
+    override val nfcEnabled: Boolean
+        get() = NfcAdapter.getDefaultAdapter(applicationContext)?.isEnabled == true
+
+    override val bluetoothEnabled: Boolean
+        get() = applicationContext.getSystemService(BluetoothManager::class.java)
+            ?.adapter?.isEnabled == true
 
     override val httpClientEngineFactory: HttpClientEngineFactory<*> = Android
 

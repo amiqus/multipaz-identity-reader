@@ -23,8 +23,8 @@ private val bundledIssuers = mapOf(
         ),
         // DVLA integration (non-prod) IACA, from mdoc_iacas_uri in DVLA's issuer metadata
         // (https://credential-issuer-nonprod.dvla.gov.uk/gov-uk/iacas). Valid to 2030-11-17.
-        // DVLA's certificateFingerprint 3885aa9cc0f98bab416ce8164f009eb3e2dccee75543168848348d7ea5ce62a9
-        // SHA-256 of the DER certificate b10f73b43b71e3b3aefb87e6d3e77874259ed36f790a5e6d946da15fd7a4bec2
+        // SHA-256 of the DER certificate (DVLA's certificateFingerprint)
+        // 3885aa9cc0f98bab416ce8164f009eb3e2dccee75543168848348d7ea5ce62a9
         "files/trusted-issuers/dvla-mdl-iaca-root-nonprod.pem" to TrustMetadata(
             displayName = "DVLA mDL IACA Root (non-prod)",
             testOnly = true,
@@ -33,8 +33,8 @@ private val bundledIssuers = mapOf(
     ReaderEnvironment.PRODUCTION to listOf(
         // DVLA production IACA, from https://credential-issuer.dvla.gov.uk/gov-uk/iacas (the
         // production counterpart of the non-prod URL above). Valid to 2030-11-18.
-        // DVLA's certificateFingerprint efc5aacd8e38075ddd021b7a1a079d5a2d4878eabb75eecb612869be40f47495
-        // SHA-256 of the DER certificate c8ba1458f09513f4f899c8a493da133ec1d87668edd35a750f3aa6b57a385e5b
+        // SHA-256 of the DER certificate (DVLA's certificateFingerprint)
+        // efc5aacd8e38075ddd021b7a1a079d5a2d4878eabb75eecb612869be40f47495
         "files/trusted-issuers/dvla-mdl-iaca-root-prod.pem" to TrustMetadata(
             displayName = "DVLA mDL IACA Root",
         ),

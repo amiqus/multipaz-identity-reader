@@ -15,6 +15,12 @@ class IOSPlatformUtils: PlatformUtils {
     // No API to do this on iOS
     override val nfcPollingFramesInsertionSupported = false
 
+    // iOS always shows its own NFC sheet, so there's no background scan to guard.
+    override val nfcEnabled = true
+
+    // Not checked on iOS yet; CoreBluetooth reports its state asynchronously.
+    override val bluetoothEnabled = true
+
     override val httpClientEngineFactory: HttpClientEngineFactory<*> = Darwin
 
     override fun exitApp() {

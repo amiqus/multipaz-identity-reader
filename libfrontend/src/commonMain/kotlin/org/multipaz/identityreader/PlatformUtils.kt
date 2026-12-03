@@ -10,6 +10,12 @@ interface PlatformUtils {
     // Workaround for now until b/460804407 is resolved and used in Multipaz
     val nfcPollingFramesInsertionSupported: Boolean
 
+    /** Whether NFC is present and switched on right now, so a background tag scan can work. */
+    val nfcEnabled: Boolean
+
+    /** Whether Bluetooth is switched on right now. Every engagement hands over to BLE. */
+    val bluetoothEnabled: Boolean
+
     val httpClientEngineFactory: HttpClientEngineFactory<*>
 
     fun exitApp()
