@@ -41,7 +41,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
 import multipazidentityreader.composeapp.generated.resources.Res
-import multipazidentityreader.composeapp.generated.resources.nfc_icon
 import multipazidentityreader.composeapp.generated.resources.qr_icon
 import multipazidentityreader.composeapp.generated.resources.start_screen_title
 import org.jetbrains.compose.resources.painterResource
@@ -408,16 +407,9 @@ private fun StartScreenWithPermissions(
 
         Spacer(modifier = Modifier.weight(0.2f))
 
-        if (reader != null && reader.dialogAlwaysShown) {
-            // This is for phones that requires a dialog for NFC scanning (iOS)
-            Text(
-                text = "Scan NFC or QR from Wallet",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        // Otherwise no prompt: GOV.UK Wallet engages by QR code, via the button below. On Android,
-        // NFC engagement still works in the background (see LaunchedEffect above).
+        // No prompt: GOV.UK Wallet engages by QR code, via the button below. On Android, NFC
+        // engagement still works in the background (see LaunchedEffect above). There's no NFC
+        // button for iOS, where scanning needs the system NFC sheet.
 
         Spacer(modifier = Modifier.weight(0.2f))
         RequestingData(
@@ -425,46 +417,6 @@ private fun StartScreenWithPermissions(
             onClicked = onReaderIdentityClicked
         )
         Spacer(modifier = Modifier.weight(0.3f))
-
-        // Only show the "Scan NFC" button on platforms which require the system NFC Scan dialog (iOS)
-        // and if the device actually supports NFC scanning functionality.
-        if (reader != null && reader.dialogAlwaysShown) {
-            OutlinedButton(
-                onClick = {
-                    coroutineScope.launch {
-                        val scanResult = reader.scanMdocReader(
-                            message = "Hold to Wallet",
-                            options = MdocTransportOptions(bleUseL2CAP = true),
-                            transportFactory = MdocTransportFactory.Default,
-                            // TODO: maybe do UI
-                            selectConnectionMethod = { connectionMethods -> connectionMethods.first() },
-                            negotiatedHandoverConnectionMethods = listOf(
-                                MdocConnectionMethodBle(
-                                    supportsPeripheralServerMode = false,
-                                    supportsCentralClientMode = true,
-                                    peripheralServerModeUuid = null,
-                                    centralClientModeUuid = UUID.randomUUID(),
-                                )
-                            ),
-                            nfcScanOptions = nfcScanOptions
-                        )
-                        if (scanResult != null) {
-                            onNfcHandover(scanResult)
-                        }
-                    }
-                }
-            ) {
-                Icon(
-                    painter = painterResource(Res.drawable.nfc_icon),
-                    contentDescription = null,
-                    modifier = Modifier.size(ButtonDefaults.IconSize)
-                )
-                Spacer(modifier = Modifier.size(ButtonDefaults.IconSpacing))
-                Text(
-                    text = "Scan NFC"
-                )
-            }
-        }
 
         OutlinedButton(
             onClick = { onScanQrClicked() },

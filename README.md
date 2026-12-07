@@ -18,7 +18,7 @@ and synthetic test data only.
 | The issuer certificate chain of every received document is logged (public certificates only) | `ShowResultsScreen.kt` | Identifies a missing issuer root, e.g. DVLA's at the event |
 | **Status-list revocation check.** If the MSO has a status list reference, the app fetches the `statuslist+jwt` fresh (never cached), checks its signature against `/.well-known/jwks.json` on the list's host, and checks its `sub`, expiry and the credential's index. Any non-zero status fails verification with *Document revoked*. If the list can't be fetched or verified, verification fails too. The check and the list JWT are logged under *Revocation*. | `libfrontend/…/StatusListCheck.kt`, `DemoLogDescriptions.kt`, `ShowResultsScreen.kt` | GOV.UK Wallet says not to trust a credential whose status can't be checked, and the event tests a licence revoked while the wallet is offline. Caching for the list's `ttl` (up to 12 hours) would miss that. |
 | No backend by default, so the app never contacts `identityreader.multipaz.org` | `composeApp/build.gradle.kts`, `ReaderBackendConfig.kt`, `App.kt`, `StartScreen.kt`, `SettingsDialog.kt`, `ReaderIdentityScreen.kt` | We use our own GOV.UK-issued reader certificate, not Multipaz's CA. No trust list or Google sign-in. The settings menu (profile icon) still works, without the Google account card. |
-| **Device reader key**: the app generates a P-256 reader key in Android Keystore (StrongBox when the phone has it), shares a CSR (`C=GB, O=Amiqus Resolution Limited, CN=Amiqus Demo Verifier`), and imports the certificate chain the Amiqus signer sends back. A reader certificate without its chain is rejected, because the wallet needs the intermediates. | `libfrontend/…/Csr.kt`, `DeviceReaderKey.kt`, `PlatformUtils*.kt`, `ReaderQuery.kt`, `ReaderIdentityScreen.kt` | The reader's private key never leaves the phone, so there's no `.p12` or passphrase to hand around. Each phone gets its own certificate. Tested end to end with GOV.UK Wallet (sandbox) on 2026-11-23. |
+| **Device reader key**: the app generates a P-256 reader key in Android Keystore (StrongBox when the phone has it) or the iOS Secure Enclave, shares a CSR (the iOS share sheet on iPhone) (`C=GB, O=Amiqus Resolution Limited, CN=Amiqus Demo Verifier`), and imports the certificate chain the Amiqus signer sends back. A reader certificate without its chain is rejected, because the wallet needs the intermediates. | `libfrontend/…/Csr.kt`, `DeviceReaderKey.kt`, `PlatformUtils*.kt`, `ReaderQuery.kt`, `ReaderIdentityScreen.kt` | The reader's private key never leaves the phone, so there's no `.p12` or passphrase to hand around. Each phone gets its own certificate. Tested end to end with GOV.UK Wallet (sandbox) on 2026-11-23. |
 | Default reader auth is the **device reader key**. Until its certificate is imported, requests go out unauthenticated and a warning is logged. Importing a PKCS#12 file still works as a fallback. | `libfrontend/…/SettingsModel.kt`, `ReaderQuery.kt` | Uses an Amiqus reader certificate. Existing installs keep whichever method they had. |
 | The start screen has no NFC animation or "Hold to Wallet" prompt, just the *Scan QR Code* button. NFC engagement still runs in the background on Android. | `StartScreen.kt` | GOV.UK Wallet engages by QR code, so the NFC prompt misled people |
 | If Bluetooth is off, the start screen (and the request screen opened by an `mdoc:` link from the Camera app) says so and offers *Turn on Bluetooth* (the system prompt), as it already did for the Bluetooth permission. The background NFC scan only starts if NFC and Bluetooth are both switched on. If a scan fails it retries after 1, 2, 4 and 8 seconds, then stops, and logs the stack trace only once. | `StartScreen.kt`, `SelectRequestScreen.kt`, `RequestBluetoothOn*.kt`, `PlatformUtils*.kt` | The scan sets up BLE advertising, which fails at once with Bluetooth off. It used to retry immediately and forever on the main thread, logging every failure, which froze the app with repeated "not responding" prompts on a Nokia G10 (Android 13, NFC on, Bluetooth off; confirmed from a bug report on 2026-12-03). |
@@ -52,7 +52,14 @@ build signed by a different key must uninstall it before installing this one.
 
 ### Using it
 
-1. Build and install: `./gradlew :composeApp:installDebug` (phone connected over USB)
+1. Build and install: `./gradlew :composeApp:installDebug` (phone connected over USB). For an
+   iPhone registered to the Amiqus Apple team, build with
+   `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath build/ios -allowProvisioningUpdates build`
+   and install with `xcrun devicectl device install app --device <UDID> "build/ios/Build/Products/Debug-iphoneos/Amiqus Demo Verifier.app"`.
+   To upload to TestFlight instead, bump `CURRENT_PROJECT_VERSION` in
+   `iosApp/Configuration/Config.xcconfig`, then
+   `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/ios -archivePath build/ios/DemoVerifier.xcarchive -allowProvisioningUpdates archive`
+   and `xcodebuild -exportArchive -archivePath build/ios/DemoVerifier.xcarchive -exportOptionsPlist iosApp/ExportOptions.plist -exportPath build/ios/export -allowProvisioningUpdates`.
 2. Get the phone a reader certificate (once per phone and environment, and again when it expires
    after ~90 days):
    1. Tap **Requesting data as** on the start screen (or profile icon → **Reader identity**),
@@ -62,7 +69,8 @@ build signed by a different key must uninstall it before installing this one.
    2. Tap **Share** and send the CSR to someone who can sign with the Amiqus sub-CA for that
       environment (see the `amiqus-reader-ca` repo). The CSR holds only the public key, so email or chat is fine.
    3. They send back the **chain file** (`…-chain.pem`: reader certificate, Amiqus sub-CA, GOV.UK
-      Verifier CA). Put it on the phone (e.g. `adb push reader-chain.pem /sdcard/Download/`), then
+      Verifier CA). Put it on the phone (e.g. `adb push reader-chain.pem /sdcard/Download/`, or AirDrop / save to
+      Files on an iPhone), then
       tap **Import certificate** and choose it. The app checks it's for this phone's key and that
       the chain is valid. It rejects a file with only the reader certificate.
    4. The status changes to *Certified as … valid until …*, and the start screen says
