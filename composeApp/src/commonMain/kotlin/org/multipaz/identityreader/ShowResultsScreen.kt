@@ -60,6 +60,7 @@ import org.multipaz.revocation.RevocationStatus
 import org.multipaz.trustmanagement.TrustManager
 import org.multipaz.trustmanagement.TrustPoint
 import org.multipaz.util.Logger
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -171,15 +172,19 @@ private suspend fun parseResponse(
 ): List<ParsedMdocDocument> {
     // The response is parsed again each time this screen is shown, so only log the first time.
     val logEvents = DemoLog.once("parseResponse")
+    // Set once a failure has been logged, so an exception isn't logged twice.
+    var failureLogged = false
     // Events are built lazily and guarded, so logging code can never break verification.
     fun event(build: () -> VerificationEvent) {
         if (logEvents) {
             DemoLog.guarded("verification event") {
                 val e = build()
                 DemoLog.event(e.step, DemoDirection.LOCAL, e.message, e.outcome, e.details, e.payloads)
+                if (e.outcome == DemoOutcome.FAIL) failureLogged = true
             }
         }
     }
+    event { VerificationEvent(DemoStep.VERIFY, "Verifying DeviceResponse") }
     try {
         val documents = parseAndVerifyResponse(now, readerModel, documentTypeRepository, issuerTrustManager, ::event)
         if (logEvents) {
@@ -196,7 +201,34 @@ private suspend fun parseResponse(
             }
         }
         return documents
+    } catch (e: CancellationException) {
+        // E.g. the results screen was left before verification finished.
+        event {
+            VerificationEvent(
+                DemoStep.VERIFY,
+                "Verification cancelled before completing",
+                DemoOutcome.WARN,
+                listOf(e.toString())
+            )
+        }
+        if (logEvents) {
+            DemoLog.setSessionOutcome(DemoOutcome.WARN, "Verification cancelled before completing")
+        }
+        throw e
     } catch (e: Throwable) {
+        Logger.w(TAG, "Verification failed", e)
+        // Failures not already logged by a step, e.g. the DeviceResponse couldn't be decoded.
+        if (!failureLogged) {
+            event {
+                VerificationEvent(
+                    DemoStep.VERIFY,
+                    "Verification failed: ${e.message ?: e::class.simpleName}",
+                    DemoOutcome.FAIL,
+                    listOf(e.toString()),
+                    listOf(DemoLogPayload.text("Stack trace", e.stackTraceToString()))
+                )
+            }
+        }
         if (logEvents) {
             DemoLog.setSessionOutcome(DemoOutcome.FAIL, "Verification failed: ${e.message ?: e::class.simpleName}")
         }
