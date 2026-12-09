@@ -3,11 +3,14 @@ package org.multipaz.identityreader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
@@ -363,6 +366,10 @@ class ReaderModel {
                 )
             }
         }
+        // Set once the request is sent and cleared once either side ends the session, so that if
+        // the flow is cancelled in between (e.g. back pressed while the holder is on the consent
+        // screen) the wallet is told the session is over instead of being left to time out.
+        var sessionActive = false
         try {
             transport.open(deviceEngagement!!.eDeviceKey)
             DemoLog.event(
@@ -376,6 +383,7 @@ class ReaderModel {
                 statusCode = null
             )
             transport.sendMessage(sessionEstablishment)
+            sessionActive = true
             val timeOfFirstMessageSent = Clock.System.now()
             DemoLog.event(
                 step = DemoStep.TRANSPORT,
@@ -389,6 +397,7 @@ class ReaderModel {
             )
 
             val sessionData = transport.waitForMessage()
+            sessionActive = false
             val timeOfFirstResponseReceived = Clock.System.now()
             if (sessionData.isEmpty()) {
                 // TODO: showToast("Received transport-specific session termination message from holder")
@@ -488,6 +497,9 @@ class ReaderModel {
                 updateNfcDialogMessage("Transfer complete")
             }
              */
+            if (sessionActive) {
+                terminateSession(transport)
+            }
             transport.close()
             transportStateLogger.cancel()
             DemoLog.event(
@@ -496,6 +508,38 @@ class ReaderModel {
                 message = "Transport closed",
             )
         }
+    }
+
+    /**
+     * Tells the wallet the session is over when the flow stops before the wallet responded. Sends
+     * SessionData with status 20 and then the transport-specific termination (an empty message,
+     * the BLE End command), as a wallet might only act on one of them. Best effort: this runs
+     * while the flow is being cancelled, and the link may already be gone.
+     */
+    private suspend fun terminateSession(transport: MdocTransport) = withContext(NonCancellable) {
+        if (transport.state.value != MdocTransport.State.CONNECTED) {
+            return@withContext
+        }
+        val sent = withTimeoutOrNull(2.seconds) {
+            try {
+                transport.sendMessage(SessionEncryption.encodeStatus(Constants.SESSION_DATA_STATUS_SESSION_TERMINATION))
+                transport.sendMessage(ByteArray(0))
+                true
+            } catch (e: Throwable) {
+                Logger.w(TAG, "Error sending session termination", e)
+                false
+            }
+        } ?: false
+        DemoLog.event(
+            step = DemoStep.TRANSPORT,
+            direction = DemoDirection.TO_WALLET,
+            message = if (sent) {
+                "Sent session termination (status 20 and transport-specific End)"
+            } else {
+                "Couldn't send session termination, wallet may wait to time out"
+            },
+            outcome = if (sent) null else DemoOutcome.WARN,
+        )
     }
 
     private fun engagementTypeFor(handover: DataItem): EngagementType =
