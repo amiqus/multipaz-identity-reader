@@ -20,8 +20,9 @@ import kotlinx.serialization.json.longOrNull
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.revocation.RevocationStatus
 import org.multipaz.revocation.StatusList
+import org.multipaz.util.adler32
 import org.multipaz.util.fromBase64Url
-import org.multipaz.util.zlibInflate
+import org.multipaz.util.inflate
 import org.multipaz.webtoken.WebTokenCheck
 import org.multipaz.webtoken.validateJwt
 import kotlin.time.Duration
@@ -144,7 +145,7 @@ internal suspend fun verifyStatusList(
     require(bits == 1 || bits == 2 || bits == 4 || bits == 8) { "invalid bits value $bits" }
     val encoded = statusList["lst"]?.jsonPrimitive?.contentOrNull
         ?: throw IllegalArgumentException("no lst in status_list")
-    val bytes = encoded.fromBase64Url().zlibInflate()
+    val bytes = encoded.fromBase64Url().zlibInflateAnyLevel()
     val size = bytes.size * (8 / bits)
     details.add("List holds $size entries, $bits bits each")
     // StatusList treats indices past the end as valid; the spec says to reject them.
@@ -158,6 +159,28 @@ internal suspend fun verifyStatusList(
     } else {
         StatusListCheckResult.NotValid(value, label, details, jwt)
     }
+}
+
+/**
+ * Inflates zlib (RFC 1950) data compressed at any level.
+ *
+ * multipaz 0.96.0's `zlibInflate` only accepts the `78 DA` header that level 9 writes, so it
+ * rejects GOV.UK lists, which use another level. FLEVEL is informational, so check the header the
+ * way RFC 1950 says to instead. Newer multipaz releases fix this upstream.
+ */
+internal suspend fun ByteArray.zlibInflateAnyLevel(): ByteArray {
+    require(size >= 6) { "invalid compression (truncated)" }
+    val cmf = this[0].toInt() and 0xFF
+    val flg = this[1].toInt() and 0xFF
+    require((cmf and 0x0F) == 8 && (cmf shr 4) <= 7 && (cmf * 256 + flg) % 31 == 0) {
+        "invalid compression (wrong header 0x${(cmf * 256 + flg).toString(16).padStart(4, '0')})"
+    }
+    require((flg and 0x20) == 0) { "invalid compression (preset dictionary is not supported)" }
+    val data = sliceArray(2 until size - 4).inflate()
+    require(data.adler32() contentEquals sliceArray(size - 4 until size)) {
+        "invalid compression (checksum mismatch)"
+    }
+    return data
 }
 
 /** Status values from the IETF Token Status List registry; GOV.UK uses 0 and 1. */

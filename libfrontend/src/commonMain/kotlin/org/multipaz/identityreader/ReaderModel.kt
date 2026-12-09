@@ -2,6 +2,7 @@ package org.multipaz.identityreader
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -112,9 +113,14 @@ class ReaderModel {
             return _eReaderKey!!
         }
 
+    private var readerFlowJob: Job? = null
+    private var cancelReason: String? = null
+
     fun reset() {
         _scope?.cancel(CancellationException("ReaderModel reset"))
         _scope = null
+        readerFlowJob = null
+        cancelReason = null
         _result = null
         _error = null
         _encodedSessionTranscript = null
@@ -213,7 +219,7 @@ class ReaderModel {
         _scope = scope
         _state.value = State.CONNECTING
         Logger.d(TAG, "Starting reader flow")
-        _scope!!.launch {
+        readerFlowJob = _scope!!.launch {
             val (result, error) = try {
                 Pair(
                     doReaderFlow(
@@ -233,7 +239,10 @@ class ReaderModel {
                         outcome = DemoOutcome.WARN,
                         details = listOf(e.toString()),
                     )
-                    DemoLog.setSessionOutcome(DemoOutcome.WARN, "Transfer cancelled before completing")
+                    DemoLog.setSessionOutcome(
+                        DemoOutcome.WARN,
+                        cancelReason?.let { "Transfer stopped: $it" } ?: "Transfer cancelled before completing"
+                    )
                 } else {
                     DemoLog.event(
                         step = DemoStep.TRANSPORT,
@@ -255,6 +264,7 @@ class ReaderModel {
             encodedDeviceEngagement = null
             handover = null
             existingTransport = null
+            readerFlowJob = null
             _state.value = State.COMPLETED
 
             // TODO: Hack to ensure that [state] collectors gets called for State.COMPLETED
@@ -264,6 +274,23 @@ class ReaderModel {
                 _scope = null
             }
         }
+    }
+
+    /**
+     * Stops a transfer in progress, e.g. because Bluetooth was switched off. The model then moves
+     * to [State.COMPLETED] with [error] set, as for any other failed transfer.
+     */
+    fun cancel(reason: String) {
+        if (_state.value != State.CONNECTING) return
+        Logger.i(TAG, "Stopping reader flow: $reason")
+        cancelReason = reason
+        DemoLog.event(
+            step = DemoStep.TRANSPORT,
+            direction = DemoDirection.LOCAL,
+            message = "Stopping transfer: $reason",
+            outcome = DemoOutcome.WARN,
+        )
+        readerFlowJob?.cancel(CancellationException(reason))
     }
 
     // Returns the message/status on success, throws otherwise

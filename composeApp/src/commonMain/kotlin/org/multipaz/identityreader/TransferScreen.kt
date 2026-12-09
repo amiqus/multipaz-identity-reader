@@ -11,9 +11,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -42,18 +46,58 @@ fun TransferScreen(
         iterations = Compottie.IterateForever
     )
 
+    // The transfer runs over BLE, so it can't survive Bluetooth being switched off. Stop it and
+    // show the same screen as the start screen does. The adapter is also queried directly because
+    // the BLE transport can fail before the state change reaches bluetoothOnState.
+    val bluetoothOnState = rememberBluetoothOnState()
+    val bluetoothOn = bluetoothOnState.isOn && getPlatformUtils().bluetoothEnabled
+    var stoppedForBluetooth by remember { mutableStateOf(false) }
+    if (!bluetoothOn && !stoppedForBluetooth) {
+        stoppedForBluetooth = true
+        readerModel.cancel("Bluetooth was turned off")
+    }
+
+    // The wallet's engagement can't be reused, so once Bluetooth is back go back to scan again.
+    LaunchedEffect(bluetoothOnState.isOn) {
+        if (stoppedForBluetooth && bluetoothOnState.isOn) {
+            onBackPressed()
+        }
+    }
+
     when (val state = readerModel.state.collectAsState().value) {
         ReaderModel.State.IDLE,
         ReaderModel.State.WAITING_FOR_DEVICE_REQUEST -> {
             throw IllegalStateException("Unexpected state $state")
         }
         ReaderModel.State.WAITING_FOR_START -> {
-            readerModel.start(coroutineScope)
+            if (!stoppedForBluetooth) {
+                readerModel.start(coroutineScope)
+            }
         }
         ReaderModel.State.CONNECTING -> {}
         ReaderModel.State.COMPLETED -> {
-            onTransferComplete()
+            if (!stoppedForBluetooth) {
+                onTransferComplete()
+            }
         }
+    }
+
+    if (stoppedForBluetooth) {
+        Scaffold(
+            topBar = {
+                AppBar(
+                    onBackPressed = onBackPressed,
+                )
+            },
+        ) { innerPadding ->
+            Surface(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                RequestBluetoothOn(bluetoothOnState)
+            }
+        }
+        return
     }
 
     Scaffold(

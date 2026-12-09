@@ -12,11 +12,16 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.revocation.RevocationStatus
 import org.multipaz.revocation.StatusList
+import org.multipaz.util.adler32
+import org.multipaz.util.deflate
+import org.multipaz.util.zlibDeflate
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -171,5 +176,24 @@ class StatusListCheckTest {
     @Test
     fun selectsOnlyKeyWhenListHasNoKid() {
         assertEquals(signingKey.publicKey, selectJwk(Json.parseToJsonElement(jwks()).jsonObject, kid = null))
+    }
+
+    @Test
+    fun inflatesZlibAtAnyCompressionLevel() = runBlocking {
+        val data = "status list bytes".encodeToByteArray()
+        // 78 9C is the default level's header; multipaz's own zlibInflate only takes 78 DA.
+        for (header in listOf(byteArrayOf(0x78, 0x01), byteArrayOf(0x78, 0x5E), byteArrayOf(0x78, 0x9C.toByte()))) {
+            assertContentEquals(data, (header + data.deflate() + data.adler32()).zlibInflateAnyLevel())
+        }
+        assertContentEquals(data, data.zlibDeflate().zlibInflateAnyLevel())
+    }
+
+    @Test
+    fun rejectsBadZlibHeader() = runBlocking {
+        val data = "status list bytes".encodeToByteArray()
+        val e = assertFailsWith<IllegalArgumentException> {
+            (byteArrayOf(0x78, 0x9D.toByte()) + data.deflate() + data.adler32()).zlibInflateAnyLevel()
+        }
+        assertEquals("invalid compression (wrong header 0x789d)", e.message)
     }
 }
